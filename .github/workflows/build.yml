@@ -1,0 +1,97 @@
+name: Build custom patches
+
+# Watches MorpheApp/morphe-patches for a new release, applies local_changes.patch
+# on top of it, builds the .mpp and publishes it as a release of this repository.
+# Morphe Manager reads patches-bundle.json of this repository and offers the update.
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Build even if nothing changed'
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ['local_changes.patch']
+
+permissions:
+  contents: write
+  packages: read
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check upstream release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/MorpheApp/morphe-patches/releases/latest --jq .tag_name)
+          key="${tag}+$(sha256sum local_changes.patch | cut -c1-12)"
+          last=$(jq -r '.build_key // ""' patches-bundle.json 2>/dev/null || true)
+          echo "upstream=$tag key=$key last=$last"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          if [ "$key" = "$last" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout upstream
+        if: steps.check.outputs.skip == 'false'
+        run: git clone --depth 1 --branch "${{ steps.check.outputs.tag }}" https://github.com/MorpheApp/morphe-patches.git upstream
+
+      - name: Apply local changes
+        if: steps.check.outputs.skip == 'false'
+        working-directory: upstream
+        run: git apply --verbose ../local_changes.patch
+
+      - name: Setup Java
+        if: steps.check.outputs.skip == 'false'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build
+        if: steps.check.outputs.skip == 'false'
+        working-directory: upstream
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./gradlew :patches:buildAndroid -PpatchesName="Morphe Patches (lyrics custom)" --no-daemon
+
+      - name: Publish release
+        if: steps.check.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          up="${{ steps.check.outputs.tag }}"
+          ver="${up#v}-lyrics.${{ github.run_number }}"
+          src=$(ls upstream/patches/build/libs/patches-*.mpp | grep -v -e sources -e javadoc | head -1)
+          cp "$src" "patches-${ver}.mpp"
+          gh release create "v${ver}" "patches-${ver}.mpp" \
+            --title "v${ver}" \
+            --notes "Upstream ${up} + local_changes.patch (third-party lyrics: title-only fallback, brighter inactive lines)"
+          jq -n --arg ver "$ver" --arg key "${{ steps.check.outputs.key }}" \
+                --arg url "https://github.com/${{ github.repository }}/releases/download/v${ver}/patches-${ver}.mpp" \
+                --arg now "$(date -u +%Y-%m-%dT%H:%M:%S)" --arg up "$up" \
+            '{created_at:$now, description:("Upstream " + $up + " + local lyrics changes"), download_url:$url,
+              signature_download_url:"", version:$ver, public_key:"", build_key:$key}' > patches-bundle.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add patches-bundle.json
+          git commit -m "Release v${ver}"
+          git push

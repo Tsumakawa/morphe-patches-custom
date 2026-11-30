@@ -1,0 +1,45 @@
+diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
+index 4b66c0c..239780c 100644
+--- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
++++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
+@@ -1839,6 +1839,14 @@ public final class LyricsManager {
+                 && !dashSplitRev.equals(trusted) && !dashSplitRev.equals(dashSplit)) {
+             derivedTier.add(new VariantQuery(dashSplitRev, 2, search));
+         }
++        // Local change: a video uploaded by a fan carries the uploader's channel as the artist,
++        // so every candidate is vetoed on artist. As the last resort, search by title alone;
++        // the match gate then needs the exact title and no duration mismatch.
++        if (!search && track.artist() != null && !track.artist().isEmpty()
++                && !track.title().isEmpty()) {
++            derivedTier.add(new VariantQuery(new TrackInfo(
++                    track.title(), "", track.album(), track.durationSeconds()), 3, search));
++        }
+         return new Tiers(originalTier, derivedTier);
+     }
+ 
+diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java
+index 9e9109f..b5fb236 100644
+--- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java
++++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java
+@@ -20,7 +20,7 @@ final class LyricsColors {
+     static final String APP_SECONDARY_TEXT_COLOR = "ytm_text_color_secondary";
+ 
+     /** Dimmed until the word is sung. */
+-    static final float UNSUNG_ALPHA = 0.35f;
++    static final float UNSUNG_ALPHA = 0.5f;
+ 
+     /** Smaller than the lyric it reads, so at the same weight the two would read as one line. */
+     static final float ACTIVE_READING_ALPHA = 0.8f;
+diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsViewSupport.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsViewSupport.java
+index d10796d..4c5a889 100644
+--- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsViewSupport.java
++++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsViewSupport.java
+@@ -52,7 +52,7 @@ final class LyricsViewSupport {
+     /** Lines other than the active one shrink a little, on top of dimming. */
+     static final float ACTIVE_LINE_SCALE = 1.0f;
+     static final float INACTIVE_LINE_SCALE = 0.93f;
+-    static final float INACTIVE_LINE_ALPHA = 0.35f;
++    static final float INACTIVE_LINE_ALPHA = 0.6f;
+     /** Every line while the lyrics are scrolled by hand, so all of them read alike. */
+     static final float BROWSING_LINE_ALPHA = 0.60f;
+     /** Compose LinearOutSlowInEasing. */
