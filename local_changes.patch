@@ -1,5 +1,5 @@
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index 4b66c0c..49715f9 100644
+index 4b66c0c..5bfd5ba 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 @@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
@@ -46,7 +46,7 @@ index 4b66c0c..49715f9 100644
          return new Tiers(originalTier, derivedTier);
      }
  
-@@ -2072,6 +2102,11 @@ public final class LyricsManager {
+@@ -2072,13 +2102,21 @@ public final class LyricsManager {
              }
              withResults.add(provider.name());
              TrackInfo query = vq.track();
@@ -58,6 +58,16 @@ index 4b66c0c..49715f9 100644
              return new ProviderFetch(fr.lyrics(), fr.matchScore(query), fr.isHighMatch(query),
                      fr.isBlind(), vq.penalty());
          } catch (InterruptedException | CancellationException ex) {
++            // Cut off by a deadline, which says nothing about whether the provider has lyrics.
++            failedSet.add(provider.name());
+             Thread.currentThread().interrupt();
+             return null;
+         } catch (Exception ex) {
+             if (Thread.currentThread().isInterrupted()) {
++                failedSet.add(provider.name());
+                 return null;
+             }
+             Logger.printDebug(() -> "Provider fetch failed: " + provider.name(), ex);
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
 index ec01789..4f74648 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
@@ -100,6 +110,40 @@ index ec01789..4f74648 100644
          if (left.isEmpty() || right.isEmpty()) {
              return null;
          }
+diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java
+index f4f903a..0c2ea86 100644
+--- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java
++++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java
+@@ -101,9 +101,29 @@ public final class LyricsCache {
+                 memoryCache.put(key, lyrics);
+             }
+         }
++        if (lyrics == Lyrics.NOT_FOUND && notFoundExpired(key)) {
++            // Providers report a refused or failed request (429, 5xx, a lookup cut off by its
++            // deadline) the same way as a real miss, so a miss is only trusted for a while.
++            memoryCache.remove(key);
++            File file = cacheFile(key);
++            if (file != null) {
++                discard(file);
++            }
++            return null;
++        }
+         return sameVideo(videoIdByKey.get(key), videoId) ? lyrics : null;
+     }
+ 
++    private static final long NOT_FOUND_TTL_MS = 24L * 60 * 60 * 1000;
++
++    private static boolean notFoundExpired(String key) {
++        File file = cacheFile(key);
++        if (file == null || !file.exists()) {
++            return true;
++        }
++        return System.currentTimeMillis() - file.lastModified() > NOT_FOUND_TTL_MS;
++    }
++
+     public static void put(TrackInfo track, String source, Lyrics lyrics,
+                            @Nullable String videoId) {
+         String key = key(track, source);
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java
 index 9e9109f..b5fb236 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java
