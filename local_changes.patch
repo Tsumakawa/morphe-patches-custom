@@ -1,8 +1,16 @@
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index 4b66c0c..fda657e 100644
+index 4b66c0c..49715f9 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-@@ -1839,6 +1839,16 @@ public final class LyricsManager {
+@@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ 
+ import java.util.ArrayList;
++import java.util.Arrays;
+ import java.util.Collections;
+ import java.util.HashSet;
+ import java.util.List;
+@@ -1839,6 +1840,35 @@ public final class LyricsManager {
                  && !dashSplitRev.equals(trusted) && !dashSplitRev.equals(dashSplit)) {
              derivedTier.add(new VariantQuery(dashSplitRev, 2, search));
          }
@@ -13,13 +21,32 @@ index 4b66c0c..fda657e 100644
 +        // cancelled before they run when there are many variants.
 +        if (!search && track.artist() != null && !track.artist().isEmpty()
 +                && !track.title().isEmpty()) {
-+            derivedTier.add(0, new VariantQuery(new TrackInfo(
++            List<VariantQuery> local = new ArrayList<>();
++            local.add(new VariantQuery(new TrackInfo(
 +                    track.title(), "", track.album(), track.durationSeconds()), 3, search));
++            // A cover or a cut of the song is longer or shorter than the release. Without a
++            // duration the gate still needs the exact title.
++            if (track.durationSeconds() > 0) {
++                local.add(new VariantQuery(new TrackInfo(
++                        track.title(), "", track.album(), 0), 4, search));
++            }
++            // "不確定性☆COSMIC MOVEMENT ワルキューレ": the artist follows the title. Each split
++            // keeps an artist, so a candidate by another artist is still vetoed.
++            String[] words = track.title().trim().split("[\\s\\u3000]+");
++            for (int k = 1; k <= Math.min(4, words.length - 1); k++) {
++                String left = String.join(" ", Arrays.copyOfRange(words, 0, words.length - k));
++                String right = String.join(" ", Arrays.copyOfRange(words, words.length - k, words.length));
++                if (left.length() >= 2 && right.length() >= 2) {
++                    local.add(new VariantQuery(new TrackInfo(
++                            left, right, track.album(), track.durationSeconds()), 3, search));
++                }
++            }
++            derivedTier.addAll(0, local);
 +        }
          return new Tiers(originalTier, derivedTier);
      }
  
-@@ -2072,6 +2082,11 @@ public final class LyricsManager {
+@@ -2072,6 +2102,11 @@ public final class LyricsManager {
              }
              withResults.add(provider.name());
              TrackInfo query = vq.track();
@@ -31,6 +58,48 @@ index 4b66c0c..fda657e 100644
              return new ProviderFetch(fr.lyrics(), fr.matchScore(query), fr.isHighMatch(query),
                      fr.isBlind(), vq.penalty());
          } catch (InterruptedException | CancellationException ex) {
+diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
+index ec01789..4f74648 100644
+--- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
++++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
+@@ -205,12 +205,34 @@ public final class MetadataCleaner {
+         if (rawTitle == null) {
+             return null;
+         }
+-        int idx = rawTitle.indexOf(DASH_SEPARATOR);
+-        if (idx <= 0 || idx >= rawTitle.length() - DASH_SEPARATOR.length()) {
++        // Local change: Japanese uploads separate the title and the artist with a slash or a
++        // vertical bar as often as with a dash, in either order.
++        for (String separator : SPLIT_SEPARATORS) {
++            String[] sides = splitAt(rawTitle, rawTitle.indexOf(separator), separator.length());
++            if (sides != null) {
++                return sides;
++            }
++        }
++        // A bare slash next to a CJK character, as in "曲名/アーティスト". Not "AC/DC".
++        final int slash = rawTitle.indexOf('/');
++        if (slash > 0 && slash < rawTitle.length() - 1
++                && (rawTitle.charAt(slash - 1) > 0x7F || rawTitle.charAt(slash + 1) > 0x7F)) {
++            return splitAt(rawTitle, slash, 1);
++        }
++        return null;
++    }
++
++    private static final String[] SPLIT_SEPARATORS = {
++            DASH_SEPARATOR, " / ", "／", "｜", " | "
++    };
++
++    @Nullable
++    private static String[] splitAt(String rawTitle, int idx, int separatorLength) {
++        if (idx <= 0 || idx >= rawTitle.length() - separatorLength) {
+             return null;
+         }
+         String left = rawTitle.substring(0, idx).trim();
+-        String right = rawTitle.substring(idx + DASH_SEPARATOR.length()).trim();
++        String right = rawTitle.substring(idx + separatorLength).trim();
+         if (left.isEmpty() || right.isEmpty()) {
+             return null;
+         }
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java
 index 9e9109f..b5fb236 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java
