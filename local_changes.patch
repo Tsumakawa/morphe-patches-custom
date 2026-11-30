@@ -1,22 +1,36 @@
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index 4b66c0c..239780c 100644
+index 4b66c0c..fda657e 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-@@ -1839,6 +1839,14 @@ public final class LyricsManager {
+@@ -1839,6 +1839,16 @@ public final class LyricsManager {
                  && !dashSplitRev.equals(trusted) && !dashSplitRev.equals(dashSplit)) {
              derivedTier.add(new VariantQuery(dashSplitRev, 2, search));
          }
 +        // Local change: a video uploaded by a fan carries the uploader's channel as the artist,
 +        // so every candidate is vetoed on artist. As the last resort, search by title alone;
 +        // the match gate then needs the exact title and no duration mismatch.
++        // Put first in its tier: the tier has a deadline, and the queries at its end are
++        // cancelled before they run when there are many variants.
 +        if (!search && track.artist() != null && !track.artist().isEmpty()
 +                && !track.title().isEmpty()) {
-+            derivedTier.add(new VariantQuery(new TrackInfo(
++            derivedTier.add(0, new VariantQuery(new TrackInfo(
 +                    track.title(), "", track.album(), track.durationSeconds()), 3, search));
 +        }
          return new Tiers(originalTier, derivedTier);
      }
  
+@@ -2072,6 +2082,11 @@ public final class LyricsManager {
+             }
+             withResults.add(provider.name());
+             TrackInfo query = vq.track();
++            if (query.artist().isEmpty()) {
++                Logger.printDebug(() -> "Title-only query " + provider.name() + " '"
++                        + query.title() + "' found=" + (fr.lyrics() != Lyrics.NOT_FOUND)
++                        + " highMatch=" + fr.isHighMatch(query));
++            }
+             return new ProviderFetch(fr.lyrics(), fr.matchScore(query), fr.isHighMatch(query),
+                     fr.isBlind(), vq.penalty());
+         } catch (InterruptedException | CancellationException ex) {
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java
 index 9e9109f..b5fb236 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java
