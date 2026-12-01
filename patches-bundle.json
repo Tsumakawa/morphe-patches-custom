@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-12-01T15:23:22",
+  "created_at": "2026-12-01T16:34:04",
   "description": "Upstream v2.4.0 + local lyrics changes",
-  "download_url": "https://github.com/Tsumakawa/morphe-patches-custom/releases/download/v2.4.0-lyrics.14/patches-2.4.0-lyrics.14.mpp",
+  "download_url": "https://github.com/Tsumakawa/morphe-patches-custom/releases/download/v2.4.0-lyrics.15/patches-2.4.0-lyrics.15.mpp",
   "signature_download_url": "",
-  "version": "2.4.0-lyrics.14",
+  "version": "2.4.0-lyrics.15",
   "public_key": "3JdQpg3c0j2sb10qtWgmnyK6vnYn2iZV8pKWvcKhdWg=",
-  "build_key": "v2.4.0+c91716a71f5f"
+  "build_key": "v2.4.0+0426846f6e44"
 }
