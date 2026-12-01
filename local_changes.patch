@@ -39,7 +39,7 @@ index c50fd81..6168c31 100644
              bestFallback = fetched;
              bestFallbackRank = rank;
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index 4b66c0c..e122546 100644
+index 4b66c0c..d8059c3 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 @@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
@@ -214,7 +214,7 @@ index 4b66c0c..e122546 100644
 +        // candidate is vetoed on artist. Search by the title alone; the match gate then needs
 +        // the exact title and a matching duration. A very short title ("U", "0") would match
 +        // anyone's song, so it is left out.
-+        if (track.title().trim().length() >= 3 && track.durationSeconds() > 0) {
++        if (track.title().trim().length() >= 3) {
 +            local.add(new VariantQuery(new TrackInfo(
 +                    track.title(), "", track.album(), track.durationSeconds()), 2, false));
 +        }
@@ -275,7 +275,7 @@ index 4b66c0c..e122546 100644
              }
              Logger.printDebug(() -> "Provider fetch failed: " + provider.name(), ex);
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
-index ec01789..d7cd0ea 100644
+index ec01789..f82f1cb 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
 @@ -205,12 +205,145 @@ public final class MetadataCleaner {
@@ -365,7 +365,7 @@ index ec01789..d7cd0ea 100644
 +            if (artist.length() >= 2 && artist.length() <= 24) {
 +                out.add(new TrackInfo(title, artist, a, 0));
 +            }
-+            if (title.length() >= 3 && durationSeconds > 0) {
++            if (title.length() >= 3) {
 +                out.add(new TrackInfo(title, "", a, durationSeconds));
 +            }
 +        }
@@ -398,7 +398,7 @@ index ec01789..d7cd0ea 100644
 +
 +        // "想像フォレストimagination forest": the Japanese title, then its English name.
 +        java.util.regex.Matcher prefix = CJK_PREFIX.matcher(rawTitle);
-+        if (prefix.find() && durationSeconds > 0) {
++        if (prefix.find()) {
 +            String title = prefix.group(1).trim();
 +            if (title.length() >= 3) {
 +                out.add(new TrackInfo(title, "", a, durationSeconds));
@@ -427,6 +427,65 @@ index ec01789..d7cd0ea 100644
          if (left.isEmpty() || right.isEmpty()) {
              return null;
          }
+diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/requests/LRCLIBProvider.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/requests/LRCLIBProvider.java
+index ca44ef3..f6b6baa 100644
+--- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/requests/LRCLIBProvider.java
++++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/requests/LRCLIBProvider.java
+@@ -71,6 +71,27 @@ public final class LRCLIBProvider implements LyricsProvider {
+                 item.optInt("duration", 0), track);
+     }
+ 
++    /** Local change: when LRCLIB last refused for asking too often, it is left alone until then. */
++    private static volatile long coolDownUntil;
++    private static final long COOL_DOWN_MS = 30_000;
++
++    /**
++     * Local change: a 429 is a failure, not a miss. Reported as a miss it was cached as
++     * "LRCLIB has nothing" for a day, and asking on while refused only kept the limit up.
++     */
++    private static HttpURLConnection open(String url) throws IOException {
++        if (System.currentTimeMillis() < coolDownUntil) {
++            throw new IOException("LRCLIB cooling down after 429");
++        }
++        HttpURLConnection connection = LyricsRequests.openConnection(url, HEADERS);
++        if (connection.getResponseCode() == 429) {
++            coolDownUntil = System.currentTimeMillis() + COOL_DOWN_MS;
++            connection.disconnect();
++            throw new IOException("LRCLIB 429 Too Many Requests");
++        }
++        return connection;
++    }
++
+     @Override
+     public String name() {
+         return "LRCLIB";
+@@ -117,7 +138,7 @@ public final class LRCLIBProvider implements LyricsProvider {
+ 
+         String url = baseUrl() + "search?track_name=" + LyricsRequests.encode(track.title())
+                 + "&artist_name=" + LyricsRequests.encode(track.artist());
+-        HttpURLConnection connection = LyricsRequests.openConnection(url, HEADERS);
++        HttpURLConnection connection = open(url);
+         if (connection.getResponseCode() != Requester.HTTP_STATUS_CODE_SUCCESS) {
+             return Lyrics.sortScoredByScore(scored);
+         }
+@@ -208,7 +229,7 @@ public final class LRCLIBProvider implements LyricsProvider {
+         String url = baseUrl() + "search?track_name=" + LyricsRequests.encode(track.title())
+                 + "&artist_name=" + LyricsRequests.encode(track.artist());
+ 
+-        HttpURLConnection connection = LyricsRequests.openConnection(url, HEADERS);
++        HttpURLConnection connection = open(url);
+         if (connection.getResponseCode() != Requester.HTTP_STATUS_CODE_SUCCESS) {
+             LyricsRequests.logFailure(name(), connection);
+             return null;
+@@ -301,7 +322,7 @@ public final class LRCLIBProvider implements LyricsProvider {
+ 
+     @Nullable
+     private JSONObject getJsonObject(String url) throws IOException, JSONException {
+-        HttpURLConnection connection = LyricsRequests.openConnection(url, HEADERS);
++        HttpURLConnection connection = open(url);
+         final int responseCode = connection.getResponseCode();
+         if (responseCode == 404) {
+             connection.disconnect();
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java
 index f4f903a..0c2ea86 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java
