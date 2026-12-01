@@ -34,7 +34,7 @@ index c50fd81..139c0ce 100644
              bestFallback = fetched;
              bestFallbackRank = rank;
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index 4b66c0c..2adef8c 100644
+index 4b66c0c..8dff559 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 @@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
@@ -88,20 +88,21 @@ index 4b66c0c..2adef8c 100644
          if (validResult) {
              if (!LyricsRequests.isCustomMatchMode()) {
                  LyricsCache.put(track, LyricsMatch.cacheSourceFor(result), result, preferenceVideoId);
-@@ -1839,9 +1861,122 @@ public final class LyricsManager {
+@@ -1839,9 +1861,123 @@ public final class LyricsManager {
                  && !dashSplitRev.equals(trusted) && !dashSplitRev.equals(dashSplit)) {
              derivedTier.add(new VariantQuery(dashSplitRev, 2, search));
          }
 +        // Local change: loose readings of the title run alongside, but their answers are only
-+        // used when nothing else matched (see DisplayState.looseResult). They go first in the
-+        // tier, whose later queries can be cut off by its deadline.
++        // used when nothing else matched (see DisplayState.looseResult). They go last in the
++        // tier: the fetch pool runs tasks in submission order, and placed first they filled it
++        // and starved the normal derived queries past the stage deadline (lyrics.12 regression).
 +        if (!search && !LyricsRequests.isCustomMatchMode()) {
 +            List<VariantQuery> loose = new ArrayList<>();
 +            for (VariantQuery vq : buildFallbackQueries(track, rawTitle)) {
 +                loose.add(new VariantQuery(vq.track(),
 +                        vq.penalty() + DisplayState.LOOSE_PENALTY, false));
 +            }
-+            derivedTier.addAll(0, loose);
++            derivedTier.addAll(loose);
 +        }
          return new Tiers(originalTier, derivedTier);
      }
@@ -211,7 +212,7 @@ index 4b66c0c..2adef8c 100644
      private LookupResult fetchFromProviders(int id, List<VariantQuery> originalTier,
                                              List<VariantQuery> derivedTier,
                                              boolean[] failed,
-@@ -1943,6 +2078,10 @@ public final class LyricsManager {
+@@ -1943,6 +2079,10 @@ public final class LyricsManager {
          if (bestResult == null && display.bestFallback != null) {
              bestResult = display.bestFallback;
          }
@@ -222,7 +223,7 @@ index 4b66c0c..2adef8c 100644
          if (bestResult == null && !scoreCandidates.isEmpty()) {
              scoreCandidates.sort(null);
              for (ScoredCandidate sc : scoreCandidates) {
-@@ -2072,13 +2211,21 @@ public final class LyricsManager {
+@@ -2072,13 +2212,21 @@ public final class LyricsManager {
              }
              withResults.add(provider.name());
              TrackInfo query = vq.track();
