@@ -39,7 +39,7 @@ index c50fd81..6168c31 100644
              bestFallback = fetched;
              bestFallbackRank = rank;
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index 4b66c0c..6d51888 100644
+index 4b66c0c..b4d7a84 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 @@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
@@ -50,7 +50,18 @@ index 4b66c0c..6d51888 100644
  import java.util.Collections;
  import java.util.HashSet;
  import java.util.List;
-@@ -1581,7 +1582,10 @@ public final class LyricsManager {
+@@ -227,7 +228,9 @@ public final class LyricsManager {
+     private static void runContained(Runnable body) {
+         try {
+             body.run();
+-        } catch (Throwable ignored) {
++        } catch (Throwable ex) {
++            // Local change: a lookup that dies here leaves the panel empty with no trace.
++            Logger.printDebug(() -> "Lyrics task failed", ex);
+         }
+     }
+ 
+@@ -1581,7 +1584,10 @@ public final class LyricsManager {
          for (LyricsProvider provider : providers) {
              Lyrics cached = LyricsCache.get(track, provider.name(), preferenceVideoId);
              if (cached != null && cached != Lyrics.NOT_FOUND) {
@@ -62,7 +73,7 @@ index 4b66c0c..6d51888 100644
                      publishFromLookup(id, cached);
                      if (!suppressed) {
                          return;
-@@ -1621,12 +1625,30 @@ public final class LyricsManager {
+@@ -1621,12 +1627,34 @@ public final class LyricsManager {
                  ? buildTiers(queryTrack, queryTrack.title(), true)
                  : buildTiers(track, currentRawTitle, false);
  
@@ -83,8 +94,12 @@ index 4b66c0c..6d51888 100644
 +            }
 +        }
 +
++        Logger.printDebug(() -> "Lookup start: " + track + " original="
++                + tiers.original().size() + " derived=" + tiers.derived().size());
          LookupResult fetchResult = fetchFromProviders(id, tiers.original(), tiers.derived(),
                  failed, providers, false);
++        Logger.printDebug(() -> "Lookup done: " + track + " stale=" + (id != requestId.get())
++                + " best=" + (fetchResult.best == null ? "none" : fetchResult.best.providerName()));
          if (id != requestId.get()) return;
          result = fetchResult.best != null ? fetchResult.best : cachedFallback;
  
@@ -93,7 +108,7 @@ index 4b66c0c..6d51888 100644
          if (validResult) {
              if (!LyricsRequests.isCustomMatchMode()) {
                  LyricsCache.put(track, LyricsMatch.cacheSourceFor(result), result, preferenceVideoId);
-@@ -1839,9 +1861,131 @@ public final class LyricsManager {
+@@ -1839,9 +1867,131 @@ public final class LyricsManager {
                  && !dashSplitRev.equals(trusted) && !dashSplitRev.equals(dashSplit)) {
              derivedTier.add(new VariantQuery(dashSplitRev, 2, search));
          }
@@ -225,7 +240,7 @@ index 4b66c0c..6d51888 100644
      private LookupResult fetchFromProviders(int id, List<VariantQuery> originalTier,
                                              List<VariantQuery> derivedTier,
                                              boolean[] failed,
-@@ -1943,6 +2087,10 @@ public final class LyricsManager {
+@@ -1943,6 +2093,10 @@ public final class LyricsManager {
          if (bestResult == null && display.bestFallback != null) {
              bestResult = display.bestFallback;
          }
@@ -236,7 +251,7 @@ index 4b66c0c..6d51888 100644
          if (bestResult == null && !scoreCandidates.isEmpty()) {
              scoreCandidates.sort(null);
              for (ScoredCandidate sc : scoreCandidates) {
-@@ -2072,13 +2220,21 @@ public final class LyricsManager {
+@@ -2072,13 +2226,21 @@ public final class LyricsManager {
              }
              withResults.add(provider.name());
              TrackInfo query = vq.track();
