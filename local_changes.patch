@@ -1,8 +1,8 @@
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/DisplayState.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/DisplayState.java
-index c50fd81..139c0ce 100644
+index c50fd81..6168c31 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/DisplayState.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/DisplayState.java
-@@ -32,6 +32,13 @@ final class DisplayState {
+@@ -32,6 +32,14 @@ final class DisplayState {
      int bestFallbackRank;
      boolean windowClosed;
  
@@ -12,20 +12,25 @@ index c50fd81..139c0ce 100644
 +    @Nullable
 +    Lyrics looseResult;
 +    int looseRank = -1;
++    int loosePenalty = Integer.MAX_VALUE;
 +
      DisplayState(boolean wordSync, boolean exhaustive) {
          this.wordSync = wordSync;
          this.exhaustive = exhaustive;
-@@ -70,6 +77,16 @@ final class DisplayState {
+@@ -70,6 +78,20 @@ final class DisplayState {
              return false;
          }
  
 +        // Local change: a loose reading of the title is kept aside. It never replaces what the
 +        // normal queries find and never closes the window, so a track they answer is untouched.
 +        if (pf.penalty() >= LOOSE_PENALTY) {
-+            if (looseResult == null || rank > looseRank) {
++            // The surer reading wins (a split keeps an artist; a title alone does not), then
++            // the finer timing.
++            if (looseResult == null || pf.penalty() < loosePenalty
++                    || (pf.penalty() == loosePenalty && rank > looseRank)) {
 +                looseResult = fetched;
 +                looseRank = rank;
++                loosePenalty = pf.penalty();
 +            }
 +            return false;
 +        }
@@ -34,7 +39,7 @@ index c50fd81..139c0ce 100644
              bestFallback = fetched;
              bestFallbackRank = rank;
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index 4b66c0c..abee142 100644
+index 4b66c0c..6d51888 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 @@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
@@ -88,7 +93,7 @@ index 4b66c0c..abee142 100644
          if (validResult) {
              if (!LyricsRequests.isCustomMatchMode()) {
                  LyricsCache.put(track, LyricsMatch.cacheSourceFor(result), result, preferenceVideoId);
-@@ -1839,9 +1861,127 @@ public final class LyricsManager {
+@@ -1839,9 +1861,131 @@ public final class LyricsManager {
                  && !dashSplitRev.equals(trusted) && !dashSplitRev.equals(dashSplit)) {
              derivedTier.add(new VariantQuery(dashSplitRev, 2, search));
          }
@@ -101,9 +106,13 @@ index 4b66c0c..abee142 100644
 +            for (VariantQuery vq : buildFallbackQueries(track, rawTitle)) {
 +                // The album of an uploaded video is the channel name, which vetoed the exact
 +                // title of the real recording as an album mismatch, so loose readings drop it.
++                // A title alone is asked without the duration as well: a cover or a music video
++                // runs well past the recording, which vetoed the exact title on duration.
 +                TrackInfo t = vq.track();
++                final int duration = (t.artist() == null || t.artist().isEmpty())
++                        ? 0 : t.durationSeconds();
 +                loose.add(new VariantQuery(
-+                        new TrackInfo(t.title(), t.artist(), "", t.durationSeconds()),
++                        new TrackInfo(t.title(), t.artist(), "", duration),
 +                        vq.penalty() + DisplayState.LOOSE_PENALTY, false));
 +            }
 +            derivedTier.addAll(loose);
@@ -216,7 +225,7 @@ index 4b66c0c..abee142 100644
      private LookupResult fetchFromProviders(int id, List<VariantQuery> originalTier,
                                              List<VariantQuery> derivedTier,
                                              boolean[] failed,
-@@ -1943,6 +2083,10 @@ public final class LyricsManager {
+@@ -1943,6 +2087,10 @@ public final class LyricsManager {
          if (bestResult == null && display.bestFallback != null) {
              bestResult = display.bestFallback;
          }
@@ -227,7 +236,7 @@ index 4b66c0c..abee142 100644
          if (bestResult == null && !scoreCandidates.isEmpty()) {
              scoreCandidates.sort(null);
              for (ScoredCandidate sc : scoreCandidates) {
-@@ -2072,13 +2216,21 @@ public final class LyricsManager {
+@@ -2072,13 +2220,21 @@ public final class LyricsManager {
              }
              withResults.add(provider.name());
              TrackInfo query = vq.track();
