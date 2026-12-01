@@ -1,5 +1,5 @@
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index 4b66c0c..0cb9dd3 100644
+index 4b66c0c..d14cb99 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 @@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
@@ -77,7 +77,7 @@ index 4b66c0c..0cb9dd3 100644
          if (validResult) {
              if (!LyricsRequests.isCustomMatchMode()) {
                  LyricsCache.put(track, LyricsMatch.cacheSourceFor(result), result, preferenceVideoId);
-@@ -1842,6 +1888,74 @@ public final class LyricsManager {
+@@ -1842,6 +1888,98 @@ public final class LyricsManager {
          return new Tiers(originalTier, derivedTier);
      }
  
@@ -123,8 +123,15 @@ index 4b66c0c..0cb9dd3 100644
 +                local.add(new VariantQuery(split, 0, false));
 +            }
 +        }
++        // The song named inside 「」『』【】.
++        for (TrackInfo reading : MetadataCleaner.bracketReadings(rawTitle, track.album(),
++                track.durationSeconds())) {
++            if (!reading.equals(track)) {
++                local.add(new VariantQuery(reading, 1, false));
++            }
++        }
 +        if (track.artist() == null || track.artist().isEmpty()) {
-+            return local;
++            return dedupeAndCap(local);
 +        }
 +        // "不確定性☆COSMIC MOVEMENT ワルキューレ": the artist follows the title. Each split
 +        // keeps an artist, so a candidate by another artist is still vetoed.
@@ -146,13 +153,30 @@ index 4b66c0c..0cb9dd3 100644
 +            local.add(new VariantQuery(new TrackInfo(
 +                    track.title(), "", track.album(), track.durationSeconds()), 2, false));
 +        }
-+        return local;
++        return dedupeAndCap(local);
++    }
++
++    /** At most this many second-pass queries, each asked of every provider. */
++    private static final int MAX_FALLBACK_QUERIES = 12;
++
++    private static List<VariantQuery> dedupeAndCap(List<VariantQuery> queries) {
++        List<VariantQuery> out = new ArrayList<>();
++        Set<TrackInfo> seen = new HashSet<>();
++        for (VariantQuery vq : queries) {
++            if (seen.add(vq.track())) {
++                out.add(vq);
++                if (out.size() >= MAX_FALLBACK_QUERIES) {
++                    break;
++                }
++            }
++        }
++        return out;
 +    }
 +
      private LookupResult fetchFromProviders(int id, List<VariantQuery> originalTier,
                                              List<VariantQuery> derivedTier,
                                              boolean[] failed,
-@@ -2072,13 +2186,21 @@ public final class LyricsManager {
+@@ -2072,13 +2210,21 @@ public final class LyricsManager {
              }
              withResults.add(provider.name());
              TrackInfo query = vq.track();
@@ -175,10 +199,10 @@ index 4b66c0c..0cb9dd3 100644
              }
              Logger.printDebug(() -> "Provider fetch failed: " + provider.name(), ex);
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
-index ec01789..e93013f 100644
+index ec01789..f905342 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
-@@ -205,12 +205,60 @@ public final class MetadataCleaner {
+@@ -205,12 +205,137 @@ public final class MetadataCleaner {
          if (rawTitle == null) {
              return null;
          }
@@ -230,6 +254,83 @@ index ec01789..e93013f 100644
 +    }
 +
 +    private static final String[] LOOSE_SEPARATORS = {" / ", "／", "｜", " | "};
++
++    /**
++     * Local change, used only after the normal lookup found nothing: the song named inside the
++     * brackets of a video title. A reading that keeps an artist has no duration, since an MV or
++     * a TV edit is seldom as long as the release; a title-only reading keeps it.
++     */
++    public static List<TrackInfo> bracketReadings(@Nullable String rawTitle,
++                                                  @Nullable String album, int durationSeconds) {
++        List<TrackInfo> out = new ArrayList<>();
++        if (rawTitle == null || rawTitle.isEmpty()) {
++            return out;
++        }
++        final String a = album == null ? "" : album;
++
++        // "オーイシ「なまらめんこいギャル」", "甲田まひる 「らぶじゅてーむ」"
++        java.util.regex.Matcher quoted = QUOTED.matcher(rawTitle);
++        while (quoted.find()) {
++            String title = cleanTitle(quoted.group(1));
++            if (title.length() < 2) {
++                continue;
++            }
++            String before = rawTitle.substring(0, quoted.start());
++            int cut = -1;
++            for (char c : new char[]{'】', '【', '」', '』', '|', '｜', '│', '/', '／'}) {
++                cut = Math.max(cut, before.lastIndexOf(c));
++            }
++            String near = before.substring(cut + 1).trim();
++            if (near.length() > 24) {
++                // Only the words right before the quote can be the artist.
++                near = near.substring(near.lastIndexOf(' ') + 1);
++            }
++            String artist = cleanArtist(near);
++            if (artist.length() >= 2 && artist.length() <= 24) {
++                out.add(new TrackInfo(title, artist, a, 0));
++            }
++            if (title.length() >= 3 && durationSeconds > 0) {
++                out.add(new TrackInfo(title, "", a, durationSeconds));
++            }
++        }
++
++        // "【ヴィラン / flower・てにをは】", "【Jax Jones × Ado】Stay Gold"
++        java.util.regex.Matcher lenticular = LENTICULAR.matcher(rawTitle);
++        while (lenticular.find()) {
++            String inner = lenticular.group(1).trim();
++            for (TrackInfo split : looseSplits(inner, a, 0)) {
++                out.add(split);
++            }
++            if (lenticular.start() == 0) {
++                String rest = cleanTitle(rawTitle.substring(lenticular.end()));
++                if (rest.length() >= 2) {
++                    for (String name : ARTIST_JOINERS.split(inner)) {
++                        String artist = cleanArtist(name);
++                        if (artist.length() >= 2) {
++                            out.add(new TrackInfo(rest, artist, a, 0));
++                        }
++                    }
++                }
++            }
++        }
++
++        // "想像フォレストimagination forest": the Japanese title, then its English name.
++        java.util.regex.Matcher prefix = CJK_PREFIX.matcher(rawTitle);
++        if (prefix.find() && durationSeconds > 0) {
++            String title = prefix.group(1).trim();
++            if (title.length() >= 3) {
++                out.add(new TrackInfo(title, "", a, durationSeconds));
++            }
++        }
++        return out;
++    }
++
++    private static final Pattern QUOTED = Pattern.compile("[「『]([^」』]+)[」』]");
++    private static final Pattern LENTICULAR = Pattern.compile("【([^】]+)】");
++    private static final Pattern ARTIST_JOINERS =
++            Pattern.compile("\\s*(?:×|&|＆|,|、|\\s[xX]\\s)\\s*");
++    private static final Pattern CJK_PREFIX =
++            Pattern.compile("^([^\\x00-\\x7F【「『（(\\[]{3,}?)\\s*[A-Za-z]");
 +
 +    @Nullable
 +    private static String[] splitAt(String rawTitle, int idx, int separatorLength) {
