@@ -34,7 +34,7 @@ index c50fd81..139c0ce 100644
              bestFallback = fetched;
              bestFallbackRank = rank;
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index 4b66c0c..8dff559 100644
+index 4b66c0c..abee142 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 @@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
@@ -88,7 +88,7 @@ index 4b66c0c..8dff559 100644
          if (validResult) {
              if (!LyricsRequests.isCustomMatchMode()) {
                  LyricsCache.put(track, LyricsMatch.cacheSourceFor(result), result, preferenceVideoId);
-@@ -1839,9 +1861,123 @@ public final class LyricsManager {
+@@ -1839,9 +1861,127 @@ public final class LyricsManager {
                  && !dashSplitRev.equals(trusted) && !dashSplitRev.equals(dashSplit)) {
              derivedTier.add(new VariantQuery(dashSplitRev, 2, search));
          }
@@ -99,7 +99,11 @@ index 4b66c0c..8dff559 100644
 +        if (!search && !LyricsRequests.isCustomMatchMode()) {
 +            List<VariantQuery> loose = new ArrayList<>();
 +            for (VariantQuery vq : buildFallbackQueries(track, rawTitle)) {
-+                loose.add(new VariantQuery(vq.track(),
++                // The album of an uploaded video is the channel name, which vetoed the exact
++                // title of the real recording as an album mismatch, so loose readings drop it.
++                TrackInfo t = vq.track();
++                loose.add(new VariantQuery(
++                        new TrackInfo(t.title(), t.artist(), "", t.durationSeconds()),
 +                        vq.penalty() + DisplayState.LOOSE_PENALTY, false));
 +            }
 +            derivedTier.addAll(loose);
@@ -212,7 +216,7 @@ index 4b66c0c..8dff559 100644
      private LookupResult fetchFromProviders(int id, List<VariantQuery> originalTier,
                                              List<VariantQuery> derivedTier,
                                              boolean[] failed,
-@@ -1943,6 +2079,10 @@ public final class LyricsManager {
+@@ -1943,6 +2083,10 @@ public final class LyricsManager {
          if (bestResult == null && display.bestFallback != null) {
              bestResult = display.bestFallback;
          }
@@ -223,7 +227,7 @@ index 4b66c0c..8dff559 100644
          if (bestResult == null && !scoreCandidates.isEmpty()) {
              scoreCandidates.sort(null);
              for (ScoredCandidate sc : scoreCandidates) {
-@@ -2072,13 +2212,21 @@ public final class LyricsManager {
+@@ -2072,13 +2216,21 @@ public final class LyricsManager {
              }
              withResults.add(provider.name());
              TrackInfo query = vq.track();
@@ -246,10 +250,10 @@ index 4b66c0c..8dff559 100644
              }
              Logger.printDebug(() -> "Provider fetch failed: " + provider.name(), ex);
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
-index ec01789..f905342 100644
+index ec01789..d7cd0ea 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
-@@ -205,12 +205,137 @@ public final class MetadataCleaner {
+@@ -205,12 +205,145 @@ public final class MetadataCleaner {
          if (rawTitle == null) {
              return null;
          }
@@ -349,7 +353,13 @@ index ec01789..f905342 100644
 +                out.add(split);
 +            }
 +            if (lenticular.start() == 0) {
-+                String rest = cleanTitle(rawTitle.substring(lenticular.end()));
++                // "Stay Gold〈『BEYBLADE X』アニメMV 〉": the title ends at the next bracket.
++                String after = rawTitle.substring(lenticular.end());
++                java.util.regex.Matcher open = REST_END.matcher(after);
++                if (open.find() && open.start() > 0) {
++                    after = after.substring(0, open.start());
++                }
++                String rest = cleanTitle(after);
 +                if (rest.length() >= 2) {
 +                    for (String name : ARTIST_JOINERS.split(inner)) {
 +                        String artist = cleanArtist(name);
@@ -376,8 +386,10 @@ index ec01789..f905342 100644
 +    private static final Pattern LENTICULAR = Pattern.compile("【([^】]+)】");
 +    private static final Pattern ARTIST_JOINERS =
 +            Pattern.compile("\\s*(?:×|&|＆|,|、|\\s[xX]\\s)\\s*");
++    private static final Pattern REST_END = Pattern.compile("[〈《【「『(（\\[]");
++    /** Also "シカ色デイズ (Shikairo Days)": the English name may be in brackets. */
 +    private static final Pattern CJK_PREFIX =
-+            Pattern.compile("^([^\\x00-\\x7F【「『（(\\[]{3,}?)\\s*[A-Za-z]");
++            Pattern.compile("^([^\\x00-\\x7F【「『（(\\[]{3,}?)\\s*[(（\\[]?\\s*[A-Za-z]");
 +
 +    @Nullable
 +    private static String[] splitAt(String rawTitle, int idx, int separatorLength) {
