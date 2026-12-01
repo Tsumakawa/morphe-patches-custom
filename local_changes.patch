@@ -242,3 +242,18 @@ index d10796d..4c5a889 100644
      /** Every line while the lyrics are scrolled by hand, so all of them read alike. */
      static final float BROWSING_LINE_ALPHA = 0.60f;
      /** Compose LinearOutSlowInEasing. */
+diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/SpringEasing.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/SpringEasing.java
+index 853ca56..d24cebf 100644
+--- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/SpringEasing.java
++++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/SpringEasing.java
+@@ -98,7 +98,9 @@ final class SpringEasing {
+             this.totalMs = this.peakMs + this.tailMs;
+             final double z = Math.max(0.01f, Math.min(0.99f, zeta));
+             // The overshoot of an underdamped spring, which depends on the damping alone.
+-            this.peakValue = (float) (1.0 + Math.exp(-Math.PI * z / Math.sqrt(1.0 - z * z)));
++            // Local change: no overshoot. The lines glide into place at the same speed instead
++            // of passing it and springing back.
++            this.peakValue = 1f;
+         }
+ 
+         float value(float tMs) {
