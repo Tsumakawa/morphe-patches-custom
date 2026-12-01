@@ -1,5 +1,5 @@
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index 4b66c0c..25cb449 100644
+index 4b66c0c..0cb9dd3 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 @@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
@@ -10,7 +10,42 @@ index 4b66c0c..25cb449 100644
  import java.util.Collections;
  import java.util.HashSet;
  import java.util.List;
-@@ -1627,6 +1628,31 @@ public final class LyricsManager {
+@@ -1581,7 +1582,10 @@ public final class LyricsManager {
+         for (LyricsProvider provider : providers) {
+             Lyrics cached = LyricsCache.get(track, provider.name(), preferenceVideoId);
+             if (cached != null && cached != Lyrics.NOT_FOUND) {
+-                if (!wantWordSync || LyricsRequests.syncRank(cached) == 2) {
++                // Local change: the app's own synced lyrics are taken as they are.
++                if (!wantWordSync || LyricsRequests.syncRank(cached) == 2
++                        || (OWN_PROVIDER.equals(provider.name())
++                        && LyricsRequests.syncRank(cached) >= 1)) {
+                     publishFromLookup(id, cached);
+                     if (!suppressed) {
+                         return;
+@@ -1621,12 +1625,54 @@ public final class LyricsManager {
+                 ? buildTiers(queryTrack, queryTrack.title(), true)
+                 : buildTiers(track, currentRawTitle, false);
+ 
++        // Local change: the app's own lyrics (YouTube Music) come first when they are synced.
++        // The other providers are only asked when it has none, and still fill the candidate
++        // queue behind it so the refresh button can switch to them.
++        if (queryTrack == null && !LyricsRequests.isCustomMatchMode()
++                && !tiers.original().isEmpty()) {
++            final Lyrics own = fetchOwnLyrics(providers, tiers.original().get(0));
++            if (id != requestId.get()) return;
++            if (own != null && LyricsMatch.isValidLyrics(own, track)) {
++                LyricsCache.put(track, LyricsMatch.cacheSourceFor(own), own, preferenceVideoId);
++                publishFromLookup(id, own);
++                seedCandidateQueue(id, new ArrayList<>(), true, own);
++                resnapshotPreference(id);
++                scheduleQueueFill(id, true, tiers.original(), tiers.derived(), providers);
++                return;
++            }
++        }
++
+         LookupResult fetchResult = fetchFromProviders(id, tiers.original(), tiers.derived(),
+                 failed, providers, false);
+         if (id != requestId.get()) return;
          result = fetchResult.best != null ? fetchResult.best : cachedFallback;
  
          boolean validResult = LyricsMatch.isValidLyrics(result, track);
@@ -42,10 +77,35 @@ index 4b66c0c..25cb449 100644
          if (validResult) {
              if (!LyricsRequests.isCustomMatchMode()) {
                  LyricsCache.put(track, LyricsMatch.cacheSourceFor(result), result, preferenceVideoId);
-@@ -1842,6 +1868,49 @@ public final class LyricsManager {
+@@ -1842,6 +1888,74 @@ public final class LyricsManager {
          return new Tiers(originalTier, derivedTier);
      }
  
++    /** Local change: the provider of the app's own lyrics. */
++    private static final String OWN_PROVIDER = "YTMusic";
++
++    /** Local change: the app's own lyrics when they are synced, or null. */
++    @Nullable
++    private static Lyrics fetchOwnLyrics(List<LyricsProvider> providers, VariantQuery vq) {
++        for (LyricsProvider provider : providers) {
++            if (!OWN_PROVIDER.equals(provider.name())) {
++                continue;
++            }
++            try {
++                LyricsProvider.FetchResult fr = fetchWithRetry(provider, vq);
++                if (fr != null && LyricsRequests.syncRank(fr.lyrics()) >= 1) {
++                    return fr.lyrics();
++                }
++            } catch (InterruptedException ex) {
++                Thread.currentThread().interrupt();
++            } catch (Exception ex) {
++                Logger.printDebug(() -> "Own lyrics fetch failed", ex);
++            }
++            return null;
++        }
++        return null;
++    }
++
 +    /**
 +     * Local change: queries tried only after the normal lookup found nothing, so a track the
 +     * normal lookup answers is never touched by them.
@@ -92,7 +152,7 @@ index 4b66c0c..25cb449 100644
      private LookupResult fetchFromProviders(int id, List<VariantQuery> originalTier,
                                              List<VariantQuery> derivedTier,
                                              boolean[] failed,
-@@ -2072,13 +2141,21 @@ public final class LyricsManager {
+@@ -2072,13 +2186,21 @@ public final class LyricsManager {
              }
              withResults.add(provider.name());
              TrackInfo query = vq.track();
