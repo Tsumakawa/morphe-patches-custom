@@ -1,5 +1,40 @@
+diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/DisplayState.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/DisplayState.java
+index c50fd81..139c0ce 100644
+--- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/DisplayState.java
++++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/DisplayState.java
+@@ -32,6 +32,13 @@ final class DisplayState {
+     int bestFallbackRank;
+     boolean windowClosed;
+ 
++    /** Local change: the penalty that marks a query as a loose reading of the title. */
++    static final int LOOSE_PENALTY = 10;
++    /** Local change: the best answer to a loose reading, used only when nothing else matched. */
++    @Nullable
++    Lyrics looseResult;
++    int looseRank = -1;
++
+     DisplayState(boolean wordSync, boolean exhaustive) {
+         this.wordSync = wordSync;
+         this.exhaustive = exhaustive;
+@@ -70,6 +77,16 @@ final class DisplayState {
+             return false;
+         }
+ 
++        // Local change: a loose reading of the title is kept aside. It never replaces what the
++        // normal queries find and never closes the window, so a track they answer is untouched.
++        if (pf.penalty() >= LOOSE_PENALTY) {
++            if (looseResult == null || rank > looseRank) {
++                looseResult = fetched;
++                looseRank = rank;
++            }
++            return false;
++        }
++
+         if (rank > bestFallbackRank) {
+             bestFallback = fetched;
+             bestFallbackRank = rank;
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index 4b66c0c..d14cb99 100644
+index 4b66c0c..2adef8c 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 @@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
@@ -22,7 +57,7 @@ index 4b66c0c..d14cb99 100644
                      publishFromLookup(id, cached);
                      if (!suppressed) {
                          return;
-@@ -1621,12 +1625,54 @@ public final class LyricsManager {
+@@ -1621,12 +1625,30 @@ public final class LyricsManager {
                  ? buildTiers(queryTrack, queryTrack.title(), true)
                  : buildTiers(track, currentRawTitle, false);
  
@@ -50,56 +85,56 @@ index 4b66c0c..d14cb99 100644
  
          boolean validResult = LyricsMatch.isValidLyrics(result, track);
 +
-+        // Local change: only when the normal lookup found nothing, try the looser readings of
-+        // the title. A track the normal lookup answers never gets here.
-+        if (!validResult && queryTrack == null && !LyricsRequests.isCustomMatchMode()) {
-+            List<VariantQuery> fallback = buildFallbackQueries(track, currentRawTitle);
-+            if (!fallback.isEmpty()) {
-+                boolean[] fallbackFailed = {false};
-+                LookupResult fallbackResult = fetchFromProviders(id, fallback,
-+                        new ArrayList<>(), fallbackFailed, providers, false);
-+                if (id != requestId.get()) return;
-+                if (fallbackResult.best != null
-+                        && LyricsMatch.isValidLyrics(fallbackResult.best, track)) {
-+                    Logger.printDebug(() -> "Fallback lookup found lyrics from "
-+                            + fallbackResult.best.providerName());
-+                    fetchResult = fallbackResult;
-+                    result = fallbackResult.best;
-+                    validResult = true;
-+                } else {
-+                    // A provider cut off in the second pass has not really missed either.
-+                    fetchResult.providersFailed.addAll(fallbackResult.providersFailed);
-+                    failed[0] |= fallbackFailed[0];
-+                }
-+            }
-+        }
-+
          if (validResult) {
              if (!LyricsRequests.isCustomMatchMode()) {
                  LyricsCache.put(track, LyricsMatch.cacheSourceFor(result), result, preferenceVideoId);
-@@ -1842,6 +1888,98 @@ public final class LyricsManager {
+@@ -1839,9 +1861,122 @@ public final class LyricsManager {
+                 && !dashSplitRev.equals(trusted) && !dashSplitRev.equals(dashSplit)) {
+             derivedTier.add(new VariantQuery(dashSplitRev, 2, search));
+         }
++        // Local change: loose readings of the title run alongside, but their answers are only
++        // used when nothing else matched (see DisplayState.looseResult). They go first in the
++        // tier, whose later queries can be cut off by its deadline.
++        if (!search && !LyricsRequests.isCustomMatchMode()) {
++            List<VariantQuery> loose = new ArrayList<>();
++            for (VariantQuery vq : buildFallbackQueries(track, rawTitle)) {
++                loose.add(new VariantQuery(vq.track(),
++                        vq.penalty() + DisplayState.LOOSE_PENALTY, false));
++            }
++            derivedTier.addAll(0, loose);
++        }
          return new Tiers(originalTier, derivedTier);
      }
  
 +    /** Local change: the provider of the app's own lyrics. */
 +    private static final String OWN_PROVIDER = "YTMusic";
 +
-+    /** Local change: the app's own lyrics when they are synced, or null. */
++    /** Local change: how long the app's own lyrics are waited for before the others are asked. */
++    private static final long OWN_LYRICS_WAIT_MS = 2_500;
++
++    /**
++     * Local change: the app's own lyrics when they are synced and arrive in time, or null. A
++     * slow answer is not waited for; the provider still takes part in the normal lookup.
++     */
 +    @Nullable
-+    private static Lyrics fetchOwnLyrics(List<LyricsProvider> providers, VariantQuery vq) {
++    private Lyrics fetchOwnLyrics(List<LyricsProvider> providers, VariantQuery vq) {
 +        for (LyricsProvider provider : providers) {
 +            if (!OWN_PROVIDER.equals(provider.name())) {
 +                continue;
 +            }
++            Future<LyricsProvider.FetchResult> future =
++                    fetchExecutor.submit(() -> fetchWithRetry(provider, vq));
 +            try {
-+                LyricsProvider.FetchResult fr = fetchWithRetry(provider, vq);
++                LyricsProvider.FetchResult fr =
++                        future.get(OWN_LYRICS_WAIT_MS, TimeUnit.MILLISECONDS);
 +                if (fr != null && LyricsRequests.syncRank(fr.lyrics()) >= 1) {
 +                    return fr.lyrics();
 +                }
 +            } catch (InterruptedException ex) {
 +                Thread.currentThread().interrupt();
 +            } catch (Exception ex) {
-+                Logger.printDebug(() -> "Own lyrics fetch failed", ex);
++                future.cancel(true);
++                Logger.printDebug(() -> "Own lyrics fetch failed or was slow", ex);
 +            }
 +            return null;
 +        }
@@ -176,7 +211,18 @@ index 4b66c0c..d14cb99 100644
      private LookupResult fetchFromProviders(int id, List<VariantQuery> originalTier,
                                              List<VariantQuery> derivedTier,
                                              boolean[] failed,
-@@ -2072,13 +2210,21 @@ public final class LyricsManager {
+@@ -1943,6 +2078,10 @@ public final class LyricsManager {
+         if (bestResult == null && display.bestFallback != null) {
+             bestResult = display.bestFallback;
+         }
++        // Local change: a loose reading of the title only when the normal queries found nothing.
++        if (bestResult == null && display.looseResult != null) {
++            bestResult = display.looseResult;
++        }
+         if (bestResult == null && !scoreCandidates.isEmpty()) {
+             scoreCandidates.sort(null);
+             for (ScoredCandidate sc : scoreCandidates) {
+@@ -2072,13 +2211,21 @@ public final class LyricsManager {
              }
              withResults.add(provider.name());
              TrackInfo query = vq.track();
