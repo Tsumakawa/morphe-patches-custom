@@ -1,5 +1,5 @@
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index 4b66c0c..5bfd5ba 100644
+index 4b66c0c..25cb449 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 @@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
@@ -10,43 +10,89 @@ index 4b66c0c..5bfd5ba 100644
  import java.util.Collections;
  import java.util.HashSet;
  import java.util.List;
-@@ -1839,6 +1840,35 @@ public final class LyricsManager {
-                 && !dashSplitRev.equals(trusted) && !dashSplitRev.equals(dashSplit)) {
-             derivedTier.add(new VariantQuery(dashSplitRev, 2, search));
-         }
-+        // Local change: a video uploaded by a fan carries the uploader's channel as the artist,
-+        // so every candidate is vetoed on artist. As the last resort, search by title alone;
-+        // the match gate then needs the exact title and no duration mismatch.
-+        // Put first in its tier: the tier has a deadline, and the queries at its end are
-+        // cancelled before they run when there are many variants.
-+        if (!search && track.artist() != null && !track.artist().isEmpty()
-+                && !track.title().isEmpty()) {
-+            List<VariantQuery> local = new ArrayList<>();
-+            local.add(new VariantQuery(new TrackInfo(
-+                    track.title(), "", track.album(), track.durationSeconds()), 3, search));
-+            // A cover or a cut of the song is longer or shorter than the release. Without a
-+            // duration the gate still needs the exact title.
-+            if (track.durationSeconds() > 0) {
-+                local.add(new VariantQuery(new TrackInfo(
-+                        track.title(), "", track.album(), 0), 4, search));
-+            }
-+            // "不確定性☆COSMIC MOVEMENT ワルキューレ": the artist follows the title. Each split
-+            // keeps an artist, so a candidate by another artist is still vetoed.
-+            String[] words = track.title().trim().split("[\\s\\u3000]+");
-+            for (int k = 1; k <= Math.min(4, words.length - 1); k++) {
-+                String left = String.join(" ", Arrays.copyOfRange(words, 0, words.length - k));
-+                String right = String.join(" ", Arrays.copyOfRange(words, words.length - k, words.length));
-+                if (left.length() >= 2 && right.length() >= 2) {
-+                    local.add(new VariantQuery(new TrackInfo(
-+                            left, right, track.album(), track.durationSeconds()), 3, search));
+@@ -1627,6 +1628,31 @@ public final class LyricsManager {
+         result = fetchResult.best != null ? fetchResult.best : cachedFallback;
+ 
+         boolean validResult = LyricsMatch.isValidLyrics(result, track);
++
++        // Local change: only when the normal lookup found nothing, try the looser readings of
++        // the title. A track the normal lookup answers never gets here.
++        if (!validResult && queryTrack == null && !LyricsRequests.isCustomMatchMode()) {
++            List<VariantQuery> fallback = buildFallbackQueries(track, currentRawTitle);
++            if (!fallback.isEmpty()) {
++                boolean[] fallbackFailed = {false};
++                LookupResult fallbackResult = fetchFromProviders(id, fallback,
++                        new ArrayList<>(), fallbackFailed, providers, false);
++                if (id != requestId.get()) return;
++                if (fallbackResult.best != null
++                        && LyricsMatch.isValidLyrics(fallbackResult.best, track)) {
++                    Logger.printDebug(() -> "Fallback lookup found lyrics from "
++                            + fallbackResult.best.providerName());
++                    fetchResult = fallbackResult;
++                    result = fallbackResult.best;
++                    validResult = true;
++                } else {
++                    // A provider cut off in the second pass has not really missed either.
++                    fetchResult.providersFailed.addAll(fallbackResult.providersFailed);
++                    failed[0] |= fallbackFailed[0];
 +                }
 +            }
-+            derivedTier.addAll(0, local);
 +        }
++
+         if (validResult) {
+             if (!LyricsRequests.isCustomMatchMode()) {
+                 LyricsCache.put(track, LyricsMatch.cacheSourceFor(result), result, preferenceVideoId);
+@@ -1842,6 +1868,49 @@ public final class LyricsManager {
          return new Tiers(originalTier, derivedTier);
      }
  
-@@ -2072,13 +2102,21 @@ public final class LyricsManager {
++    /**
++     * Local change: queries tried only after the normal lookup found nothing, so a track the
++     * normal lookup answers is never touched by them.
++     */
++    private static List<VariantQuery> buildFallbackQueries(TrackInfo track,
++                                                           @Nullable String rawTitle) {
++        List<VariantQuery> local = new ArrayList<>();
++        if (track.title().isEmpty()) {
++            return local;
++        }
++        // "曲名 / アーティスト", "曲名｜…": the title and the artist split at a slash or a bar.
++        for (TrackInfo split : MetadataCleaner.looseSplits(rawTitle, track.album(),
++                track.durationSeconds())) {
++            if (!split.equals(track)) {
++                local.add(new VariantQuery(split, 0, false));
++            }
++        }
++        if (track.artist() == null || track.artist().isEmpty()) {
++            return local;
++        }
++        // "不確定性☆COSMIC MOVEMENT ワルキューレ": the artist follows the title. Each split
++        // keeps an artist, so a candidate by another artist is still vetoed.
++        String[] words = track.title().trim().split("[\\s\\u3000]+");
++        for (int k = 1; k <= Math.min(4, words.length - 1); k++) {
++            String left = String.join(" ", Arrays.copyOfRange(words, 0, words.length - k));
++            String right = String.join(" ",
++                    Arrays.copyOfRange(words, words.length - k, words.length));
++            if (left.length() >= 2 && right.length() >= 2) {
++                local.add(new VariantQuery(new TrackInfo(
++                        left, right, track.album(), track.durationSeconds()), 1, false));
++            }
++        }
++        // A video uploaded by a fan carries the uploader's channel as the artist, so every
++        // candidate is vetoed on artist. Search by the title alone; the match gate then needs
++        // the exact title and a matching duration. A very short title ("U", "0") would match
++        // anyone's song, so it is left out.
++        if (track.title().trim().length() >= 3 && track.durationSeconds() > 0) {
++            local.add(new VariantQuery(new TrackInfo(
++                    track.title(), "", track.album(), track.durationSeconds()), 2, false));
++        }
++        return local;
++    }
++
+     private LookupResult fetchFromProviders(int id, List<VariantQuery> originalTier,
+                                             List<VariantQuery> derivedTier,
+                                             boolean[] failed,
+@@ -2072,13 +2141,21 @@ public final class LyricsManager {
              }
              withResults.add(provider.name());
              TrackInfo query = vq.track();
@@ -69,35 +115,61 @@ index 4b66c0c..5bfd5ba 100644
              }
              Logger.printDebug(() -> "Provider fetch failed: " + provider.name(), ex);
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
-index ec01789..4f74648 100644
+index ec01789..e93013f 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
-@@ -205,12 +205,34 @@ public final class MetadataCleaner {
+@@ -205,12 +205,60 @@ public final class MetadataCleaner {
          if (rawTitle == null) {
              return null;
          }
 -        int idx = rawTitle.indexOf(DASH_SEPARATOR);
 -        if (idx <= 0 || idx >= rawTitle.length() - DASH_SEPARATOR.length()) {
-+        // Local change: Japanese uploads separate the title and the artist with a slash or a
-+        // vertical bar as often as with a dash, in either order.
-+        for (String separator : SPLIT_SEPARATORS) {
-+            String[] sides = splitAt(rawTitle, rawTitle.indexOf(separator), separator.length());
-+            if (sides != null) {
-+                return sides;
-+            }
-+        }
-+        // A bare slash next to a CJK character, as in "曲名/アーティスト". Not "AC/DC".
-+        final int slash = rawTitle.indexOf('/');
-+        if (slash > 0 && slash < rawTitle.length() - 1
-+                && (rawTitle.charAt(slash - 1) > 0x7F || rawTitle.charAt(slash + 1) > 0x7F)) {
-+            return splitAt(rawTitle, slash, 1);
-+        }
-+        return null;
++        return splitAt(rawTitle, rawTitle.indexOf(DASH_SEPARATOR), DASH_SEPARATOR.length());
 +    }
 +
-+    private static final String[] SPLIT_SEPARATORS = {
-+            DASH_SEPARATOR, " / ", "／", "｜", " | "
-+    };
++    /**
++     * Local change, used only after the normal lookup found nothing: Japanese uploads separate
++     * the title and the artist with a slash or a vertical bar as often as with a dash, in either
++     * order. Both readings are returned.
++     */
++    public static List<TrackInfo> looseSplits(@Nullable String rawTitle, @Nullable String album,
++                                              int durationSeconds) {
++        List<TrackInfo> out = new ArrayList<>();
++        if (rawTitle == null) {
++            return out;
++        }
++        String[] sides = null;
++        for (String separator : LOOSE_SEPARATORS) {
++            sides = splitAt(rawTitle, rawTitle.indexOf(separator), separator.length());
++            if (sides != null) {
++                break;
++            }
++        }
++        if (sides == null) {
++            // A bare slash next to a CJK character, as in "曲名/アーティスト". Not "AC/DC".
++            final int slash = rawTitle.indexOf('/');
++            if (slash > 0 && slash < rawTitle.length() - 1
++                    && (rawTitle.charAt(slash - 1) > 0x7F || rawTitle.charAt(slash + 1) > 0x7F)) {
++                sides = splitAt(rawTitle, slash, 1);
++            }
++        }
++        if (sides == null) {
++            return out;
++        }
++        TrackInfo titleFirst = buildSplit(cleanTitle(sides[0]), cleanArtist(sides[1]), album,
++                durationSeconds);
++        TrackInfo artistFirst = buildSplit(cleanTitle(sides[1]), cleanArtist(sides[0]), album,
++                durationSeconds);
++        if (titleFirst != null) {
++            out.add(titleFirst);
++        }
++        if (artistFirst != null) {
++            out.add(artistFirst);
++        }
++        return out;
++    }
++
++    private static final String[] LOOSE_SEPARATORS = {" / ", "／", "｜", " | "};
 +
 +    @Nullable
 +    private static String[] splitAt(String rawTitle, int idx, int separatorLength) {
