@@ -274,6 +274,36 @@ index 4b66c0c..d8059c3 100644
                  return null;
              }
              Logger.printDebug(() -> "Provider fetch failed: " + provider.name(), ex);
+diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/LyricsBracketSplitter.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/LyricsBracketSplitter.java
+index 1f43194..dfe73f6 100644
+--- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/LyricsBracketSplitter.java
++++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/LyricsBracketSplitter.java
+@@ -30,6 +30,15 @@ public final class LyricsBracketSplitter {
+     }
+ 
+     public static Lyrics apply(Lyrics lyrics) {
++        // Local change: a failed split used to blank the whole panel; the unsplit lyrics show instead.
++        try {
++            return applyUnchecked(lyrics);
++        } catch (RuntimeException ex) {
++            return lyrics;
++        }
++    }
++
++    private static Lyrics applyUnchecked(Lyrics lyrics) {
+         if (lyrics == null || lyrics.isEmpty()) {
+             return lyrics;
+         }
+@@ -201,7 +210,8 @@ public final class LyricsBracketSplitter {
+             String body = words.get(i).text();
+             if (i == 0) {
+                 body = TextTrim.stripLeading(body);
+-                while (isOpen(body.charAt(0))) {
++                // Local change: a first word of only space or brackets left nothing to read here.
++                while (!body.isEmpty() && isOpen(body.charAt(0))) {
+                     body = TextTrim.stripLeading(body.substring(1));
+                 }
+             }
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
 index ec01789..f82f1cb 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
