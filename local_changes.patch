@@ -39,7 +39,7 @@ index c50fd81..6168c31 100644
              bestFallback = fetched;
              bestFallbackRank = rank;
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index 4b66c0c..d8059c3 100644
+index fb08bcf..71b96d1 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 @@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
@@ -62,7 +62,7 @@ index 4b66c0c..d8059c3 100644
          }
      }
  
-@@ -1581,7 +1585,10 @@ public final class LyricsManager {
+@@ -1609,7 +1613,10 @@ public final class LyricsManager {
          for (LyricsProvider provider : providers) {
              Lyrics cached = LyricsCache.get(track, provider.name(), preferenceVideoId);
              if (cached != null && cached != Lyrics.NOT_FOUND) {
@@ -74,7 +74,7 @@ index 4b66c0c..d8059c3 100644
                      publishFromLookup(id, cached);
                      if (!suppressed) {
                          return;
-@@ -1621,12 +1628,34 @@ public final class LyricsManager {
+@@ -1649,12 +1656,34 @@ public final class LyricsManager {
                  ? buildTiers(queryTrack, queryTrack.title(), true)
                  : buildTiers(track, currentRawTitle, false);
  
@@ -109,7 +109,7 @@ index 4b66c0c..d8059c3 100644
          if (validResult) {
              if (!LyricsRequests.isCustomMatchMode()) {
                  LyricsCache.put(track, LyricsMatch.cacheSourceFor(result), result, preferenceVideoId);
-@@ -1839,9 +1868,131 @@ public final class LyricsManager {
+@@ -1867,9 +1896,131 @@ public final class LyricsManager {
                  && !dashSplitRev.equals(trusted) && !dashSplitRev.equals(dashSplit)) {
              derivedTier.add(new VariantQuery(dashSplitRev, 2, search));
          }
@@ -241,7 +241,7 @@ index 4b66c0c..d8059c3 100644
      private LookupResult fetchFromProviders(int id, List<VariantQuery> originalTier,
                                              List<VariantQuery> derivedTier,
                                              boolean[] failed,
-@@ -1943,6 +2094,10 @@ public final class LyricsManager {
+@@ -1971,6 +2122,10 @@ public final class LyricsManager {
          if (bestResult == null && display.bestFallback != null) {
              bestResult = display.bestFallback;
          }
@@ -252,7 +252,7 @@ index 4b66c0c..d8059c3 100644
          if (bestResult == null && !scoreCandidates.isEmpty()) {
              scoreCandidates.sort(null);
              for (ScoredCandidate sc : scoreCandidates) {
-@@ -2072,13 +2227,21 @@ public final class LyricsManager {
+@@ -2100,13 +2255,21 @@ public final class LyricsManager {
              }
              withResults.add(provider.name());
              TrackInfo query = vq.track();
@@ -274,6 +274,19 @@ index 4b66c0c..d8059c3 100644
                  return null;
              }
              Logger.printDebug(() -> "Provider fetch failed: " + provider.name(), ex);
+diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/derive/LyricsTuningConfig.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/derive/LyricsTuningConfig.java
+index d5f8114..99ce6cb 100644
+--- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/derive/LyricsTuningConfig.java
++++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/derive/LyricsTuningConfig.java
+@@ -262,7 +262,7 @@ public record LyricsTuningConfig(
+             float gapDotRadiusDp
+     ) {
+         public static Scale defaults() {
+-            return new Scale(1.0f, 0.93f, 0.35f, 0.60f,
++            return new Scale(1.0f, 0.93f, 0.6f, 0.60f,
+                     new float[]{0.35f, 0.28f, 0.20f, 0.14f, 0.10f},
+                     new float[]{0.97f, 0.97f, 0.93f, 0.93f, 0.90f, 0.85f},
+                     0.80f, 0.80f, 0.35f, 0.1f, 1.06f, 0.58f, 1.18f, 0.10f, 5.0f);
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/LyricsBracketSplitter.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/LyricsBracketSplitter.java
 index 1f43194..dfe73f6 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/LyricsBracketSplitter.java
@@ -517,10 +530,10 @@ index ca44ef3..f6b6baa 100644
          if (responseCode == 404) {
              connection.disconnect();
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java
-index f4f903a..0c2ea86 100644
+index 5a412cf..56654fe 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java
-@@ -101,9 +101,29 @@ public final class LyricsCache {
+@@ -97,9 +97,29 @@ public final class LyricsCache {
                  memoryCache.put(key, lyrics);
              }
          }
@@ -551,10 +564,10 @@ index f4f903a..0c2ea86 100644
                             @Nullable String videoId) {
          String key = key(track, source);
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java
-index 9e9109f..b5fb236 100644
+index 940f61c..7d78a5a 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsColors.java
-@@ -20,7 +20,7 @@ final class LyricsColors {
+@@ -22,7 +22,7 @@ final class LyricsColors {
      static final String APP_SECONDARY_TEXT_COLOR = "ytm_text_color_secondary";
  
      /** Dimmed until the word is sung. */
@@ -564,23 +577,23 @@ index 9e9109f..b5fb236 100644
      /** Smaller than the lyric it reads, so at the same weight the two would read as one line. */
      static final float ACTIVE_READING_ALPHA = 0.8f;
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsViewSupport.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsViewSupport.java
-index d10796d..4c5a889 100644
+index 18f919e..f0799fb 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsViewSupport.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsViewSupport.java
-@@ -52,7 +52,7 @@ final class LyricsViewSupport {
+@@ -53,7 +53,7 @@ final class LyricsViewSupport {
      /** Lines other than the active one shrink a little, on top of dimming. */
-     static final float ACTIVE_LINE_SCALE = 1.0f;
-     static final float INACTIVE_LINE_SCALE = 0.93f;
--    static final float INACTIVE_LINE_ALPHA = 0.35f;
-+    static final float INACTIVE_LINE_ALPHA = 0.6f;
+     static float ACTIVE_LINE_SCALE = 1.0f;
+     static float INACTIVE_LINE_SCALE = 0.93f;
+-    static float INACTIVE_LINE_ALPHA = 0.35f;
++    static float INACTIVE_LINE_ALPHA = 0.6f;
      /** Every line while the lyrics are scrolled by hand, so all of them read alike. */
-     static final float BROWSING_LINE_ALPHA = 0.60f;
+     static float BROWSING_LINE_ALPHA = 0.60f;
      /** Compose LinearOutSlowInEasing. */
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/SpringEasing.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/SpringEasing.java
-index 853ca56..d24cebf 100644
+index fa6a039..2f94564 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/SpringEasing.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/SpringEasing.java
-@@ -98,7 +98,9 @@ final class SpringEasing {
+@@ -114,7 +114,9 @@ final class SpringEasing {
              this.totalMs = this.peakMs + this.tailMs;
              final double z = Math.max(0.01f, Math.min(0.99f, zeta));
              // The overshoot of an underdamped spring, which depends on the damping alone.
