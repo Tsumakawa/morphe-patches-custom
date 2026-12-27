@@ -1,8 +1,8 @@
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/DisplayState.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/DisplayState.java
-index c50fd81..6168c31 100644
+index bc2c85e..0e04091 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/DisplayState.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/DisplayState.java
-@@ -32,6 +32,14 @@ final class DisplayState {
+@@ -33,6 +33,14 @@ final class DisplayState {
      int bestFallbackRank;
      boolean windowClosed;
  
@@ -17,7 +17,7 @@ index c50fd81..6168c31 100644
      DisplayState(boolean wordSync, boolean exhaustive) {
          this.wordSync = wordSync;
          this.exhaustive = exhaustive;
-@@ -70,6 +78,20 @@ final class DisplayState {
+@@ -82,6 +90,20 @@ final class DisplayState {
              return false;
          }
  
@@ -39,10 +39,10 @@ index c50fd81..6168c31 100644
              bestFallback = fetched;
              bestFallbackRank = rank;
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-index fb08bcf..71b96d1 100644
+index 616e33f..8c6ceb5 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/LyricsManager.java
-@@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
+@@ -18,6 +18,7 @@ import android.os.SystemClock;
  import androidx.annotation.Nullable;
  
  import java.util.ArrayList;
@@ -50,21 +50,9 @@ index fb08bcf..71b96d1 100644
  import java.util.Collections;
  import java.util.HashSet;
  import java.util.List;
-@@ -227,7 +228,10 @@ public final class LyricsManager {
-     private static void runContained(Runnable body) {
-         try {
-             body.run();
--        } catch (Throwable ignored) {
-+        } catch (Throwable ex) {
-+            // Local change: a lookup that dies here leaves the panel empty with no trace.
-+            Logger.printDebug(() -> "Lyrics task failed: " + ex
-+                    + " at " + java.util.Arrays.toString(ex.getStackTrace()));
-         }
-     }
- 
-@@ -1609,7 +1613,10 @@ public final class LyricsManager {
-         for (LyricsProvider provider : providers) {
-             Lyrics cached = LyricsCache.get(track, provider.name(), preferenceVideoId);
+@@ -1860,7 +1861,10 @@ public final class LyricsManager {
+                 cached = Lyrics.NOT_FOUND;
+             }
              if (cached != null && cached != Lyrics.NOT_FOUND) {
 -                if (!wantWordSync || LyricsRequests.syncRank(cached) == 2) {
 +                // Local change: the app's own synced lyrics are taken as they are.
@@ -74,7 +62,7 @@ index fb08bcf..71b96d1 100644
                      publishFromLookup(id, cached);
                      if (!suppressed) {
                          return;
-@@ -1649,12 +1656,34 @@ public final class LyricsManager {
+@@ -1917,8 +1921,31 @@ public final class LyricsManager {
                  ? buildTiers(queryTrack, queryTrack.title(), true)
                  : buildTiers(track, currentRawTitle, false);
  
@@ -86,7 +74,9 @@ index fb08bcf..71b96d1 100644
 +            final Lyrics own = fetchOwnLyrics(providers, tiers.original().get(0));
 +            if (id != requestId.get()) return;
 +            if (own != null && LyricsMatch.isValidLyrics(own, track)) {
-+                LyricsCache.put(track, LyricsMatch.cacheSourceFor(own), own, preferenceVideoId);
++                if (isCacheWriteCurrent(id)) {
++                    LyricsCache.put(track, LyricsMatch.cacheSourceFor(own), own, preferenceVideoId);
++                }
 +                publishFromLookup(id, own);
 +                seedCandidateQueue(id, new ArrayList<>(), true, own);
 +                resnapshotPreference(id);
@@ -104,12 +94,7 @@ index fb08bcf..71b96d1 100644
          if (id != requestId.get()) return;
          result = fetchResult.best != null ? fetchResult.best : cachedFallback;
  
-         boolean validResult = LyricsMatch.isValidLyrics(result, track);
-+
-         if (validResult) {
-             if (!LyricsRequests.isCustomMatchMode()) {
-                 LyricsCache.put(track, LyricsMatch.cacheSourceFor(result), result, preferenceVideoId);
-@@ -1867,9 +1896,131 @@ public final class LyricsManager {
+@@ -2117,9 +2144,134 @@ public final class LyricsManager {
                  && !dashSplitRev.equals(trusted) && !dashSplitRev.equals(dashSplit)) {
              derivedTier.add(new VariantQuery(dashSplitRev, 2, search));
          }
@@ -148,16 +133,19 @@ index fb08bcf..71b96d1 100644
 +     */
 +    @Nullable
 +    private Lyrics fetchOwnLyrics(List<LyricsProvider> providers, VariantQuery vq) {
++        final LyricsProvider.RequestContext context = lookupContext;
 +        for (LyricsProvider provider : providers) {
 +            if (!OWN_PROVIDER.equals(provider.name())) {
 +                continue;
 +            }
 +            Future<LyricsProvider.FetchResult> future =
-+                    fetchExecutor.submit(() -> fetchWithRetry(provider, vq));
++                    fetchExecutor.submit(() -> fetchWithRetry(provider, vq, context));
 +            try {
 +                LyricsProvider.FetchResult fr =
 +                        future.get(OWN_LYRICS_WAIT_MS, TimeUnit.MILLISECONDS);
-+                if (fr != null && LyricsRequests.syncRank(fr.lyrics()) >= 1) {
++                if (fr != null && LyricsRequests.syncRank(fr.lyrics()) >= 1
++                        && (!fr.isVideoIdKeyed() || fr.grantsVideoIdTrust(
++                        context.videoId(), authoritativeVideoId(), vq.track()))) {
 +                    return fr.lyrics();
 +                }
 +            } catch (InterruptedException ex) {
@@ -241,7 +229,7 @@ index fb08bcf..71b96d1 100644
      private LookupResult fetchFromProviders(int id, List<VariantQuery> originalTier,
                                              List<VariantQuery> derivedTier,
                                              boolean[] failed,
-@@ -1971,6 +2122,10 @@ public final class LyricsManager {
+@@ -2181,6 +2333,10 @@ public final class LyricsManager {
          if (bestResult == null && display.bestFallback != null) {
              bestResult = display.bestFallback;
          }
@@ -249,36 +237,43 @@ index fb08bcf..71b96d1 100644
 +        if (bestResult == null && display.looseResult != null) {
 +            bestResult = display.looseResult;
 +        }
-         if (bestResult == null && !scoreCandidates.isEmpty()) {
-             scoreCandidates.sort(null);
-             for (ScoredCandidate sc : scoreCandidates) {
-@@ -2100,13 +2255,21 @@ public final class LyricsManager {
-             }
-             withResults.add(provider.name());
-             TrackInfo query = vq.track();
-+            if (query.artist().isEmpty()) {
-+                Logger.printDebug(() -> "Title-only query " + provider.name() + " '"
-+                        + query.title() + "' found=" + (fr.lyrics() != Lyrics.NOT_FOUND)
-+                        + " highMatch=" + fr.isHighMatch(query));
-+            }
-             return new ProviderFetch(fr.lyrics(), fr.matchScore(query), fr.isHighMatch(query),
-                     fr.isBlind(), vq.penalty());
-         } catch (InterruptedException | CancellationException ex) {
-+            // Cut off by a deadline, which says nothing about whether the provider has lyrics.
-+            failedSet.add(provider.name());
-             Thread.currentThread().interrupt();
-             return null;
-         } catch (Exception ex) {
-             if (Thread.currentThread().isInterrupted()) {
-+                failedSet.add(provider.name());
+         if (bestResult == null) {
+             bestResult = bestWithLyrics(scoreCandidates);
+         }
+@@ -2344,18 +2500,27 @@ public final class LyricsManager {
+                         : fr.isHighMatch(query);
+                 if (LyricsMatch.isInstrumental(fr.lyrics(), query)) {
+                     // Without a high match this can be another version of the song.
+-                    if (highMatch) {
++                    // Local change: a loose reading of the title does not settle it either.
++                    if (highMatch && vq.penalty() < DisplayState.LOOSE_PENALTY) {
+                         instrumental.add(provider.name());
+                     }
+                     return null;
+                 }
++                if (query.artist().isEmpty()) {
++                    Logger.printDebug(() -> "Title-only query " + provider.name() + " '"
++                            + query.title() + "' found=" + (fr.lyrics() != Lyrics.NOT_FOUND)
++                            + " highMatch=" + highMatch);
++                }
+                 return new ProviderFetch(fr.lyrics(), fr.matchScore(query), highMatch,
+                         fr.isBlind(), vq.penalty());
+             } catch (InterruptedException | CancellationException ex) {
++                // Cut off by a deadline, which says nothing about whether the provider has lyrics.
++                failed.add(provider.name());
+                 Thread.currentThread().interrupt();
                  return null;
-             }
-             Logger.printDebug(() -> "Provider fetch failed: " + provider.name(), ex);
+             } catch (Exception ex) {
+                 if (Thread.currentThread().isInterrupted()) {
++                    failed.add(provider.name());
+                     return null;
+                 }
+                 Logger.printDebug(() -> "Provider fetch failed: " + provider.name(), ex);
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/derive/LyricsTuningConfig.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/derive/LyricsTuningConfig.java
-index d5f8114..99ce6cb 100644
+index 3bef2ef..b4464ac 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/derive/LyricsTuningConfig.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/derive/LyricsTuningConfig.java
-@@ -262,7 +262,7 @@ public record LyricsTuningConfig(
+@@ -281,7 +281,7 @@ public record LyricsTuningConfig(
              float gapDotRadiusDp
      ) {
          public static Scale defaults() {
@@ -288,7 +283,7 @@ index d5f8114..99ce6cb 100644
                      new float[]{0.97f, 0.97f, 0.93f, 0.93f, 0.90f, 0.85f},
                      0.80f, 0.80f, 0.35f, 0.1f, 1.06f, 0.58f, 1.18f, 0.10f, 5.0f);
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/LyricsBracketSplitter.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/LyricsBracketSplitter.java
-index 1f43194..dfe73f6 100644
+index da13450..41da6c0 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/LyricsBracketSplitter.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/LyricsBracketSplitter.java
 @@ -30,6 +30,15 @@ public final class LyricsBracketSplitter {
@@ -318,10 +313,10 @@ index 1f43194..dfe73f6 100644
                  }
              }
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
-index ec01789..f82f1cb 100644
+index 4176722..cbc037a 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/model/MetadataCleaner.java
-@@ -205,12 +205,145 @@ public final class MetadataCleaner {
+@@ -294,12 +294,145 @@ public final class MetadataCleaner {
          if (rawTitle == null) {
              return null;
          }
@@ -470,70 +465,11 @@ index ec01789..f82f1cb 100644
          if (left.isEmpty() || right.isEmpty()) {
              return null;
          }
-diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/requests/LRCLIBProvider.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/requests/LRCLIBProvider.java
-index ca44ef3..f6b6baa 100644
---- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/requests/LRCLIBProvider.java
-+++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/requests/LRCLIBProvider.java
-@@ -71,6 +71,27 @@ public final class LRCLIBProvider implements LyricsProvider {
-                 item.optInt("duration", 0), track);
-     }
- 
-+    /** Local change: when LRCLIB last refused for asking too often, it is left alone until then. */
-+    private static volatile long coolDownUntil;
-+    private static final long COOL_DOWN_MS = 30_000;
-+
-+    /**
-+     * Local change: a 429 is a failure, not a miss. Reported as a miss it was cached as
-+     * "LRCLIB has nothing" for a day, and asking on while refused only kept the limit up.
-+     */
-+    private static HttpURLConnection open(String url) throws IOException {
-+        if (System.currentTimeMillis() < coolDownUntil) {
-+            throw new IOException("LRCLIB cooling down after 429");
-+        }
-+        HttpURLConnection connection = LyricsRequests.openConnection(url, HEADERS);
-+        if (connection.getResponseCode() == 429) {
-+            coolDownUntil = System.currentTimeMillis() + COOL_DOWN_MS;
-+            connection.disconnect();
-+            throw new IOException("LRCLIB 429 Too Many Requests");
-+        }
-+        return connection;
-+    }
-+
-     @Override
-     public String name() {
-         return "LRCLIB";
-@@ -117,7 +138,7 @@ public final class LRCLIBProvider implements LyricsProvider {
- 
-         String url = baseUrl() + "search?track_name=" + LyricsRequests.encode(track.title())
-                 + "&artist_name=" + LyricsRequests.encode(track.artist());
--        HttpURLConnection connection = LyricsRequests.openConnection(url, HEADERS);
-+        HttpURLConnection connection = open(url);
-         if (connection.getResponseCode() != Requester.HTTP_STATUS_CODE_SUCCESS) {
-             return Lyrics.sortScoredByScore(scored);
-         }
-@@ -208,7 +229,7 @@ public final class LRCLIBProvider implements LyricsProvider {
-         String url = baseUrl() + "search?track_name=" + LyricsRequests.encode(track.title())
-                 + "&artist_name=" + LyricsRequests.encode(track.artist());
- 
--        HttpURLConnection connection = LyricsRequests.openConnection(url, HEADERS);
-+        HttpURLConnection connection = open(url);
-         if (connection.getResponseCode() != Requester.HTTP_STATUS_CODE_SUCCESS) {
-             LyricsRequests.logFailure(name(), connection);
-             return null;
-@@ -301,7 +322,7 @@ public final class LRCLIBProvider implements LyricsProvider {
- 
-     @Nullable
-     private JSONObject getJsonObject(String url) throws IOException, JSONException {
--        HttpURLConnection connection = LyricsRequests.openConnection(url, HEADERS);
-+        HttpURLConnection connection = open(url);
-         final int responseCode = connection.getResponseCode();
-         if (responseCode == 404) {
-             connection.disconnect();
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java
-index 5a412cf..56654fe 100644
+index 6a7270b..b978f07 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/storage/LyricsCache.java
-@@ -97,9 +97,29 @@ public final class LyricsCache {
+@@ -126,9 +126,29 @@ public final class LyricsCache {
                  memoryCache.put(key, lyrics);
              }
          }
@@ -577,10 +513,10 @@ index 940f61c..7d78a5a 100644
      /** Smaller than the lyric it reads, so at the same weight the two would read as one line. */
      static final float ACTIVE_READING_ALPHA = 0.8f;
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsViewSupport.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsViewSupport.java
-index 18f919e..f0799fb 100644
+index 96d545c..0e9d800 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsViewSupport.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/lyrics/ui/LyricsViewSupport.java
-@@ -53,7 +53,7 @@ final class LyricsViewSupport {
+@@ -52,7 +52,7 @@ public final class LyricsViewSupport {
      /** Lines other than the active one shrink a little, on top of dimming. */
      static float ACTIVE_LINE_SCALE = 1.0f;
      static float INACTIVE_LINE_SCALE = 0.93f;
