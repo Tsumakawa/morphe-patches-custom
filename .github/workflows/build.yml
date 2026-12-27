@@ -43,7 +43,13 @@ jobs:
           echo "upstream=$tag key=$key last=$last"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "key=$key" >> "$GITHUB_OUTPUT"
+          failed=$(cat failed_build_key 2>/dev/null || true)
           if [ "$key" = "$last" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ "$key" = "$failed" ] && [ "${{ github.event_name }}" = "schedule" ]; then
+            # Already failed and reported once. A new upstream release, a new patch or a
+            # manual run tries again.
+            echo "::notice::$key already failed, skipping until something changes"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -54,6 +60,7 @@ jobs:
         run: git clone --depth 1 --branch "${{ steps.check.outputs.tag }}" https://github.com/MorpheApp/morphe-patches.git upstream
 
       - name: Apply local changes
+        id: apply
         if: steps.check.outputs.skip == 'false'
         working-directory: upstream
         run: |
@@ -68,6 +75,7 @@ jobs:
           java-version: '21'
 
       - name: Build
+        id: build
         if: steps.check.outputs.skip == 'false'
         working-directory: upstream
         env:
@@ -98,4 +106,15 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add patches-bundle.json
           git commit -m "Release v${ver}"
+          git push
+
+      - name: Remember failed build
+        if: failure() && (steps.apply.outcome == 'failure' || steps.build.outcome == 'failure')
+        run: |
+          echo "${{ steps.check.outputs.key }}" > failed_build_key
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add failed_build_key
+          git diff --cached --quiet && exit 0
+          git commit -m "Remember failed build ${{ steps.check.outputs.key }}"
           git push
